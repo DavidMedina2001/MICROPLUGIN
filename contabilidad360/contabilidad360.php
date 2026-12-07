@@ -11,6 +11,16 @@ require_once __DIR__ . '/includes/installer.php';
 require_once __DIR__ . '/includes/company-access.php';
 require_once __DIR__ . '/includes/company-validation.php';
 require_once __DIR__ . '/includes/company-registration.php';
+// Active company is a per-user, per-site preference, never an authorization grant.
+function c360_active_company_id() {
+    $id = (int) get_user_option('c360_active_company', get_current_user_id());
+    return c360_company_can($id, 'read') ? $id : 0;
+}
+function c360_set_active_company($id) {
+    if (!c360_company_can($id, 'read')) { return false; }
+    if (c360_active_company_id() === $id) { return true; }
+    return (bool) update_user_option(get_current_user_id(), 'c360_active_company', $id, false);
+}
 register_activation_hook(__FILE__, 'c360_install');
 add_action('admin_menu', function () {
     add_menu_page('Contabilidad360', 'Contabilidad360', 'manage_options', 'contabilidad360', function () {
@@ -18,6 +28,16 @@ add_action('admin_menu', function () {
         // Only POST requests with a valid nonce may create companies.
         echo '<div class="wrap"><h1>Contabilidad360</h1>';
         if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'POST') {
+            if (isset($_POST['c360_select_company'])) {
+                check_admin_referer('c360_select_company', 'c360_select_nonce');
+                $raw = $_POST['c360_select_company'];
+                $id = is_string($raw) ? filter_var(wp_unslash($raw), FILTER_VALIDATE_INT, array('options' => array('min_range' => 1))) : false;
+                if ($id !== false && c360_set_active_company($id)) {
+                    echo '<div class="notice notice-success"><p>Empresa activa actualizada.</p></div>';
+                } else {
+                    echo '<div class="notice notice-error"><p>No se pudo seleccionar la empresa.</p></div>';
+                }
+            } else {
             check_admin_referer('c360_register_company', 'c360_nonce');
             $name = isset($_POST['c360_name']) && is_string($_POST['c360_name']) ? wp_unslash($_POST['c360_name']) : null;
             $tax_id = isset($_POST['c360_tax_id']) && is_string($_POST['c360_tax_id']) ? wp_unslash($_POST['c360_tax_id']) : null;
@@ -27,6 +47,7 @@ add_action('admin_menu', function () {
             } else {
                 echo '<div class="notice notice-success"><p>Empresa registrada correctamente.</p></div>';
             }
+        }
         }
         echo '<h2>Nueva empresa</h2><form method="post" action="' . esc_url(admin_url('admin.php?page=contabilidad360')) . '">';
         wp_nonce_field('c360_register_company', 'c360_nonce');
@@ -47,11 +68,19 @@ add_action('admin_menu', function () {
         } elseif (!$companies) {
             echo '<p>No tienes empresas asignadas.</p>';
         } else {
-            echo '<table class="widefat striped"><thead><tr><th>Empresa</th><th>RUC</th><th>Rol</th></tr></thead><tbody>';
+            echo '<table class="widefat striped"><thead><tr><th>Empresa</th><th>RUC</th><th>Rol</th><th>Empresa activa</th></tr></thead><tbody>';
             $roles = array('owner' => 'Propietario', 'accountant' => 'Contador', 'viewer' => 'Consultor');
             foreach ($companies as $company) {
                 if (!c360_company_can((int) $company->id, 'read')) { continue; }
-                echo '<tr><td>' . esc_html($company->name) . '</td><td>' . esc_html($company->tax_id) . '</td><td>' . esc_html($roles[$company->role]) . '</td></tr>';
+                echo '<tr><td>' . esc_html($company->name) . '</td><td>' . esc_html($company->tax_id) . '</td><td>' . esc_html($roles[$company->role]) . '</td><td>';
+                if (c360_active_company_id() === (int) $company->id) {
+                    echo 'Activa';
+                } else {
+                    echo '<form method="post" action="' . esc_url(admin_url('admin.php?page=contabilidad360')) . '">';
+                    wp_nonce_field('c360_select_company', 'c360_select_nonce');
+                    echo '<button class="button" name="c360_select_company" value="' . esc_attr($company->id) . '">Seleccionar</button></form>';
+                }
+                echo '</td></tr>';
             }
             echo '</tbody></table>';
         }
