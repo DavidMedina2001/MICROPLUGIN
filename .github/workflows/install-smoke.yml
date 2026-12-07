@@ -100,3 +100,31 @@ jobs:
                 throw new RuntimeException("Maximum valid name rejected");
             }
           '
+          # Registration: synthetic fixtures, ownership, duplicate and rollback.
+          wp eval '
+            global $wpdb;
+            $p = $wpdb->prefix . "c360_";
+            $uid = (int) get_user_by("login", "smokeadmin")->ID;
+            $check = function ($ok, $label) {
+                if (!$ok) { throw new RuntimeException($label); }
+            };
+            wp_set_current_user(0);
+            $check(is_wp_error(c360_register_company("Fixture", "0000000000001")), "Anonymous registration");
+            wp_set_current_user($uid);
+            $id = c360_register_company("Fixture", "0000000000001");
+            $check(is_int($id) && $id > 0, "Registration failed");
+            $check(c360_company_can($id, "manage_members"), "Owner assignment");
+            $check(is_wp_error(c360_register_company("Duplicate", "0000000000001")), "Duplicate accepted");
+            $count = $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}companies WHERE tax_id = %s", "0000000000001"));
+            $check((int) $count === 1, "Duplicate persisted");
+            $check(is_wp_error(c360_register_company("", "0000000000002")), "Invalid name accepted");
+            $trigger = $p . "test_fail_membership";
+            $check($wpdb->query("CREATE TRIGGER `{$trigger}` BEFORE INSERT ON `{$p}memberships` FOR EACH ROW SIGNAL SQLSTATE \"45000\" SET MESSAGE_TEXT = \"Synthetic failure\"") !== false, "Trigger setup");
+            try {
+                $check(is_wp_error(c360_register_company("Rollback fixture", "0000000000002")), "Membership failure accepted");
+                $count = $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}companies WHERE tax_id = %s", "0000000000002"));
+                $check((int) $count === 0, "Orphan company after rollback");
+            } finally {
+                $wpdb->query("DROP TRIGGER `{$trigger}`");
+            }
+          '
