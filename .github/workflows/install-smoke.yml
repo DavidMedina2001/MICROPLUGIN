@@ -1,0 +1,50 @@
+name: WordPress installation smoke test
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test-only
+          MYSQL_DATABASE: wordpress
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - name: PHP syntax
+        run: find contabilidad360 -name '*.php' -print0 | xargs -0 -n1 php -l
+      - name: Install WordPress and activate plugin
+        run: |
+          set -eux
+          curl -fsSL https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar -o /tmp/wp-cli.phar
+          wp() { php /tmp/wp-cli.phar --path=/tmp/c360-wp "$@"; }
+          wp core download
+          wp config create --dbname=wordpress --dbuser=root --dbpass=test-only --dbhost=127.0.0.1:3306 --dbprefix=smoke_
+          wp core install --url=http://localhost --title=Smoke --admin_user=smokeadmin --admin_password=test-only --admin_email=smoke@example.invalid --skip-email
+          cp -R contabilidad360 /tmp/c360-wp/wp-content/plugins/
+          wp plugin activate contabilidad360
+          wp plugin is-active contabilidad360
+          wp eval '
+            global $wpdb;
+            foreach (array("companies", "memberships") as $suffix) {
+                $table = $wpdb->prefix . "c360_" . $suffix;
+                if ($wpdb->get_var($wpdb->prepare("SHOW TABLES LIKE %s", $wpdb->esc_like($table))) !== $table) {
+                    throw new RuntimeException("Missing table: " . $table);
+                }
+            }
+            if (get_option("c360_schema_version") !== "0.1.0") {
+                throw new RuntimeException("Unexpected schema version");
+            }
+          '
+          wp plugin deactivate contabilidad360
+          wp plugin activate contabilidad360
+          wp plugin is-active contabilidad360
