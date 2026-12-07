@@ -55,7 +55,20 @@ add_action('admin_menu', function () {
         // Only POST requests with a valid nonce may create companies.
         echo '<div class="wrap"><h1>Contabilidad360</h1>';
         if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'POST') {
-            if (isset($_POST['c360_select_company'])) {
+            if (isset($_POST['c360_edit_company'])) {
+                $raw = $_POST['c360_edit_company'];
+                $id = is_string($raw) ? filter_var(wp_unslash($raw), FILTER_VALIDATE_INT, array('options' => array('min_range' => 1))) : false;
+                if ($id === false) { wp_die('Identificador inválido.'); }
+                check_admin_referer('c360_edit_company_' . $id, 'c360_edit_nonce');
+                $name = isset($_POST['c360_edit_name']) && is_string($_POST['c360_edit_name']) ? wp_unslash($_POST['c360_edit_name']) : null;
+                $tax_id = isset($_POST['c360_edit_tax_id']) && is_string($_POST['c360_edit_tax_id']) ? wp_unslash($_POST['c360_edit_tax_id']) : null;
+                $result = c360_update_company($id, $name, $tax_id);
+                if (is_wp_error($result)) {
+                    echo '<div class="notice notice-error"><p>' . esc_html($result->get_error_message()) . '</p></div>';
+                } else {
+                    echo '<div class="notice notice-success"><p>Empresa actualizada correctamente.</p></div>';
+                }
+            } elseif (isset($_POST['c360_select_company'])) {
                 check_admin_referer('c360_select_company', 'c360_select_nonce');
                 $raw = $_POST['c360_select_company'];
                 $id = is_string($raw) ? filter_var(wp_unslash($raw), FILTER_VALIDATE_INT, array('options' => array('min_range' => 1))) : false;
@@ -95,7 +108,7 @@ add_action('admin_menu', function () {
         } elseif (!$companies) {
             echo '<p>No tienes empresas asignadas.</p>';
         } else {
-            echo '<table class="widefat striped"><thead><tr><th>Empresa</th><th>RUC</th><th>Rol</th><th>Empresa activa</th></tr></thead><tbody>';
+            echo '<table class="widefat striped"><thead><tr><th>Empresa</th><th>RUC</th><th>Rol</th><th>Empresa activa</th><th>Edición</th></tr></thead><tbody>';
             $roles = array('owner' => 'Propietario', 'accountant' => 'Contador', 'viewer' => 'Consultor');
             foreach ($companies as $company) {
                 if (!c360_company_can((int) $company->id, 'read')) { continue; }
@@ -106,6 +119,15 @@ add_action('admin_menu', function () {
                     echo '<form method="post" action="' . esc_url(admin_url('admin.php?page=contabilidad360')) . '">';
                     wp_nonce_field('c360_select_company', 'c360_select_nonce');
                     echo '<button class="button" name="c360_select_company" value="' . esc_attr($company->id) . '">Seleccionar</button></form>';
+                }
+                echo '</td><td>';
+                // Only owners see an edit form; the update API independently enforces ownership.
+                if (c360_company_can((int) $company->id, 'manage_members')) {
+                    echo '<details><summary>Editar</summary><form method="post" action="' . esc_url(admin_url('admin.php?page=contabilidad360')) . '">';
+                    echo '<input type="hidden" name="c360_edit_nonce" value="' . esc_attr(wp_create_nonce('c360_edit_company_' . (int) $company->id)) . '">';
+                    echo '<label>Nombre <input type="text" name="c360_edit_name" maxlength="190" required value="' . esc_attr($company->name) . '"></label><br>';
+                    echo '<label>RUC <input type="text" name="c360_edit_tax_id" inputmode="numeric" pattern="[0-9]{13}" maxlength="13" required value="' . esc_attr($company->tax_id) . '"></label><br>';
+                    echo '<button class="button" name="c360_edit_company" value="' . esc_attr($company->id) . '">Guardar cambios</button></form></details>';
                 }
                 echo '</td></tr>';
             }
