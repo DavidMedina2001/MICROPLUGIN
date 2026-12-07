@@ -9,6 +9,7 @@
 defined('ABSPATH') || exit;
 require_once __DIR__ . '/includes/installer.php';
 require_once __DIR__ . '/includes/company-access.php';
+require_once __DIR__ . '/includes/company-validation.php';
 register_activation_hook(__FILE__, 'c360_install');
 add_action('admin_menu', function () {
     add_menu_page('Contabilidad360', 'Contabilidad360', 'manage_options', 'contabilidad360', function () {
