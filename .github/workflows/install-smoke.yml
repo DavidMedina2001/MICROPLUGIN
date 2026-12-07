@@ -262,3 +262,43 @@ jobs:
                 throw new RuntimeException("Foreign company exposed");
             }
           '
+          # Membership assignment: synthetic users, no privilege escalation or cross-company writes.
+          wp eval '
+            global $wpdb;
+            $p = $wpdb->prefix . "c360_";
+            $a = (int) get_user_by("login", "smokeadmin")->ID;
+            $b = (int) get_user_by("login", "fixture_other")->ID;
+            $check = function ($ok, $label) {
+                if (!$ok) { throw new RuntimeException($label); }
+            };
+            wp_set_current_user($a);
+            $id = c360_register_company("Membership fixture", "0000000000007");
+            $check(is_int($id) && $id > 0, "Membership company fixture");
+            $viewer = wp_insert_user(array("user_login" => "fixture_viewer", "user_pass" => "test-only", "role" => "subscriber"));
+            $check(is_int($viewer) && $viewer > 0, "Viewer fixture");
+            $check(is_wp_error(c360_add_company_member($id, $viewer, "owner")), "Ownership escalation");
+            $check(is_wp_error(c360_add_company_member($id, $viewer, "unknown")), "Unknown role");
+            $check(is_wp_error(c360_add_company_member($id, 0, "viewer")), "Invalid user");
+            $check(is_wp_error(c360_add_company_member((string) $id, $viewer, "viewer")), "Invalid company ID");
+            $check(c360_add_company_member($id, $b, "accountant") === true, "Assign accountant");
+            $check(is_wp_error(c360_add_company_member($id, $b, "viewer")), "Duplicate membership");
+            $check(is_wp_error(c360_add_company_member($id, $a, "viewer")), "Owner overwrite");
+            wp_set_current_user($b);
+            $check(c360_company_can($id, "write") && !c360_company_can($id, "manage_members"), "Accountant permissions");
+            $check(is_wp_error(c360_add_company_member($id, $viewer, "viewer")), "Accountant assignment");
+            $foreign = c360_register_company("Foreign membership fixture", "0000000000008");
+            $check(is_int($foreign) && $foreign > 0, "Foreign company fixture");
+            wp_set_current_user($a);
+            $check(is_wp_error(c360_add_company_member($foreign, $viewer, "viewer")), "Foreign assignment");
+            $check(c360_add_company_member($id, $viewer, "viewer") === true, "Assign viewer");
+            wp_set_current_user($viewer);
+            $check(c360_company_can($id, "read") && !c360_company_can($id, "write"), "Viewer permissions");
+            $check(!c360_company_can($foreign, "read"), "Foreign read");
+            $check(is_wp_error(c360_add_company_member($id, $a, "accountant")), "Viewer assignment");
+            wp_set_current_user(0);
+            $check(is_wp_error(c360_add_company_member($id, $a, "accountant")), "Anonymous assignment");
+            $count = $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}memberships WHERE company_id = %d", $id));
+            $check((int) $count === 3, "Unexpected membership count");
+            $role = $wpdb->get_var($wpdb->prepare("SELECT role FROM {$p}memberships WHERE company_id = %d AND user_id = %d", $id, $a));
+            $check($role === "owner", "Owner membership changed");
+          '
