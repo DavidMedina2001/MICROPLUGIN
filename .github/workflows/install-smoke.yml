@@ -48,3 +48,30 @@ jobs:
           wp plugin deactivate contabilidad360
           wp plugin activate contabilidad360
           wp plugin is-active contabilidad360
+          # Synthetic fixtures: verify authorization across two companies.
+          wp eval '
+            global $wpdb;
+            $p = $wpdb->prefix . "c360_";
+            $check = function ($actual, $expected, $label) {
+                if ($actual !== $expected) { throw new RuntimeException($label); }
+            };
+            $uid = (int) get_user_by("login", "smokeadmin")->ID;
+            wp_set_current_user($uid);
+            foreach (array("A", "B") as $name) {
+                $check($wpdb->insert($p . "companies", array("name" => $name, "tax_id" => "TEST-" . $name)), 1, "Insert company");
+                $ids[] = (int) $wpdb->insert_id;
+            }
+            $check(c360_company_can($ids[0], "read"), false, "Admin without membership");
+            foreach (array("owner", "accountant", "viewer", "unknown") as $role) {
+                $check($wpdb->replace($p . "memberships", array("company_id" => $ids[0], "user_id" => $uid, "role" => $role)) > 0, true, "Membership fixture");
+                $check(c360_company_can($ids[0], "read"), $role !== "unknown", "Read " . $role);
+                $check(c360_company_can($ids[0], "write"), in_array($role, array("owner", "accountant"), true), "Write " . $role);
+                $check(c360_company_can($ids[0], "manage_members"), $role === "owner", "Manage " . $role);
+                $check(c360_company_can($ids[1], "read"), false, "Cross-company denial");
+                $check(c360_company_can($ids[0], "invalid"), false, "Unknown permission");
+            }
+            $wpdb->update($p . "memberships", array("role" => "owner"), array("company_id" => $ids[0], "user_id" => $uid));
+            $check(c360_company_can((string) $ids[0], "read"), false, "Invalid ID type");
+            wp_set_current_user(0);
+            $check(c360_company_can($ids[0], "read"), false, "Anonymous denial");
+          '
