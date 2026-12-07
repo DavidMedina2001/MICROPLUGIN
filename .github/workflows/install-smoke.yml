@@ -128,3 +128,32 @@ jobs:
                 $wpdb->query("DROP TRIGGER `{$trigger}`");
             }
           '
+          # Render the actual admin page as two synthetic users and check isolation.
+          wp eval '
+            global $wpdb;
+            $p = $wpdb->prefix . "c360_";
+            $uid = (int) get_user_by("login", "smokeadmin")->ID;
+            $other = wp_insert_user(array("user_login" => "fixture_other", "user_pass" => "test-only", "role" => "administrator"));
+            if (is_wp_error($other)) { throw new RuntimeException("User fixture failed"); }
+            foreach (array($uid => "C360_VISIBLE_ALPHA", $other => "C360_VISIBLE_BETA") as $user => $name) {
+                wp_set_current_user((int) $user);
+                $id = c360_register_company($name, $user === $uid ? "0000000000003" : "0000000000004");
+                if (is_wp_error($id)) { throw new RuntimeException("Company fixture failed"); }
+            }
+            require_once ABSPATH . "wp-admin/includes/admin.php";
+            $_SERVER["REQUEST_METHOD"] = "GET";
+            wp_set_current_user($uid);
+            do_action("admin_menu");
+            foreach (array($uid => array("C360_VISIBLE_ALPHA", "C360_VISIBLE_BETA"), $other => array("C360_VISIBLE_BETA", "C360_VISIBLE_ALPHA")) as $user => $names) {
+                wp_set_current_user((int) $user);
+                ob_start();
+                do_action("toplevel_page_contabilidad360");
+                $html = ob_get_clean();
+                if (strpos($html, $names[0]) === false || strpos($html, $names[1]) !== false) {
+                    throw new RuntimeException("Company listing isolation failed");
+                }
+                if (strpos($html, "c360_nonce") === false) {
+                    throw new RuntimeException("Registration nonce missing");
+                }
+            }
+          '
