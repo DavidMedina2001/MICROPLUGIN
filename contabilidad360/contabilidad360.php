@@ -21,6 +21,33 @@ function c360_set_active_company($id) {
     if (c360_active_company_id() === $id) { return true; }
     return (bool) update_user_option(get_current_user_id(), 'c360_active_company', $id, false);
 }
+// Internal edit API: only the owner may change company identity fields.
+// The membership join enforces authorization again at the point of mutation.
+function c360_update_company($id, $name, $tax_id) {
+    global $wpdb;
+    if (!c360_company_can($id, 'manage_members')) {
+        return new WP_Error('c360_forbidden', 'Acceso denegado.');
+    }
+    $fields = c360_validate_company_fields($name, $tax_id);
+    if (is_wp_error($fields)) { return $fields; }
+    $p = $wpdb->prefix . 'c360_';
+    $previous = $wpdb->suppress_errors(true);
+    try {
+        $updated = $wpdb->query($wpdb->prepare(
+            "UPDATE {$p}companies c INNER JOIN {$p}memberships m ON m.company_id = c.id SET c.name = %s, c.tax_id = %s WHERE c.id = %d AND m.user_id = %d AND BINARY m.role = 'owner'",
+            $fields['name'], $fields['tax_id'], $id, get_current_user_id()
+        ));
+        if ($updated === false) {
+            return new WP_Error('c360_company_update', 'No se pudo actualizar la empresa. Verifique el RUC.');
+        }
+        if ($updated === 0 && !c360_company_can($id, 'manage_members')) {
+            return new WP_Error('c360_forbidden', 'Acceso denegado.');
+        }
+        return true;
+    } finally {
+        $wpdb->suppress_errors($previous);
+    }
+}
 register_activation_hook(__FILE__, 'c360_install');
 add_action('admin_menu', function () {
     add_menu_page('Contabilidad360', 'Contabilidad360', 'manage_options', 'contabilidad360', function () {
