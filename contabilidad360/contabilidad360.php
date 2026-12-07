@@ -33,6 +33,28 @@ add_action('admin_menu', function () {
         echo '<p><label for="c360_name">Nombre empresarial</label><br><input class="regular-text" id="c360_name" name="c360_name" type="text" maxlength="190" required></p>';
         echo '<p><label for="c360_tax_id">RUC</label><br><input id="c360_tax_id" name="c360_tax_id" type="text" inputmode="numeric" pattern="[0-9]{13}" maxlength="13" required></p>';
         submit_button('Registrar empresa');
-        echo '</form></div>';
+        echo '</form>';
+        // List only memberships of the authenticated user, with recognized roles.
+        global $wpdb;
+        $p = $wpdb->prefix . 'c360_';
+        $companies = $wpdb->get_results($wpdb->prepare(
+            "SELECT c.id, c.name, c.tax_id, m.role FROM {$p}companies c INNER JOIN {$p}memberships m ON c.id = m.company_id WHERE m.user_id = %d AND m.role IN ('owner','accountant','viewer') ORDER BY c.name, c.id",
+            get_current_user_id()
+        ));
+        echo '<h2>Mis empresas</h2>';
+        if ($wpdb->last_error) {
+            echo '<p>No se pudo consultar el listado.</p>';
+        } elseif (!$companies) {
+            echo '<p>No tienes empresas asignadas.</p>';
+        } else {
+            echo '<table class="widefat striped"><thead><tr><th>Empresa</th><th>RUC</th><th>Rol</th></tr></thead><tbody>';
+            $roles = array('owner' => 'Propietario', 'accountant' => 'Contador', 'viewer' => 'Consultor');
+            foreach ($companies as $company) {
+                if (!c360_company_can((int) $company->id, 'read')) { continue; }
+                echo '<tr><td>' . esc_html($company->name) . '</td><td>' . esc_html($company->tax_id) . '</td><td>' . esc_html($roles[$company->role]) . '</td></tr>';
+            }
+            echo '</tbody></table>';
+        }
+        echo '</div>';
     }, 'dashicons-chart-area');
 });
