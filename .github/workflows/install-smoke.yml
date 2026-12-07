@@ -75,3 +75,28 @@ jobs:
             wp_set_current_user(0);
             $check(c360_company_can($ids[0], "read"), false, "Anonymous denial");
           '
+          # Structural validation with synthetic identifiers only.
+          wp eval '
+            $valid = c360_validate_company_fields("  Empresa ficticia  ", "0000000000001");
+            if ($valid !== array("name" => "Empresa ficticia", "tax_id" => "0000000000001")) {
+                throw new RuntimeException("Normalization or leading zero preservation failed");
+            }
+            foreach (array(
+                array("", "0000000000001"),
+                array(str_repeat("a", 191), "0000000000001"),
+                array("<b>Empresa</b>", "0000000000001"),
+                array("Empresa", "0000000000000"),
+                array("Empresa", "1111111111111"),
+                array("Empresa", "123"),
+                array("Empresa", "00000000000a1"),
+                array("Empresa", 123),
+                array(array(), "0000000000001")
+            ) as $fields) {
+                if (!is_wp_error(c360_validate_company_fields($fields[0], $fields[1]))) {
+                    throw new RuntimeException("Invalid company fields accepted");
+                }
+            }
+            if (is_wp_error(c360_validate_company_fields(str_repeat("a", 190), "0000000000001"))) {
+                throw new RuntimeException("Maximum valid name rejected");
+            }
+          '
