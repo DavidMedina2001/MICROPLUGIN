@@ -189,3 +189,31 @@ jobs:
             wp_set_current_user(0);
             $check(c360_active_company_id() === 0 && !c360_set_active_company($beta), "Anonymous selection");
           '
+          # Company editing: owner-only, validation, uniqueness and isolation.
+          wp eval '
+            global $wpdb;
+            $p = $wpdb->prefix . "c360_";
+            $a = (int) get_user_by("login", "smokeadmin")->ID;
+            $b = (int) get_user_by("login", "fixture_other")->ID;
+            $check = function ($ok, $label) {
+                if (!$ok) { throw new RuntimeException($label); }
+            };
+            wp_set_current_user($a);
+            $id = c360_register_company("Edit fixture", "0000000000005");
+            $check(is_int($id) && $id > 0, "Edit fixture creation");
+            $check(c360_update_company($id, "Edited fixture", "0000000000006") === true, "Owner edit");
+            $check(c360_update_company($id, "Edited fixture", "0000000000006") === true, "Idempotent edit");
+            $check(is_wp_error(c360_update_company($id, "", "0000000000006")), "Invalid name");
+            $check(is_wp_error(c360_update_company($id, "Duplicate", "0000000000004")), "Duplicate tax ID");
+            $check(is_wp_error(c360_update_company((string) $id, "Invalid ID", "0000000000006")), "Invalid ID type");
+            wp_set_current_user($b);
+            $check(is_wp_error(c360_update_company($id, "Foreign edit", "0000000000006")), "Foreign administrator edit");
+            foreach (array("accountant", "viewer") as $role) {
+                $check($wpdb->replace($p . "memberships", array("company_id" => $id, "user_id" => $b, "role" => $role)) > 0, "Role fixture");
+                $check(is_wp_error(c360_update_company($id, "Forbidden edit", "0000000000006")), "Denied role " . $role);
+            }
+            wp_set_current_user(0);
+            $check(is_wp_error(c360_update_company($id, "Anonymous edit", "0000000000006")), "Anonymous edit");
+            $row = $wpdb->get_row($wpdb->prepare("SELECT name, tax_id FROM {$p}companies WHERE id = %d", $id), ARRAY_A);
+            $check($row === array("name" => "Edited fixture", "tax_id" => "0000000000006"), "Rejected edits changed persisted data");
+          '
