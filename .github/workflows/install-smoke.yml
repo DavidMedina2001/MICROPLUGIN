@@ -217,3 +217,48 @@ jobs:
             $row = $wpdb->get_row($wpdb->prepare("SELECT name, tax_id FROM {$p}companies WHERE id = %d", $id), ARRAY_A);
             $check($row === array("name" => "Edited fixture", "tax_id" => "0000000000006"), "Rejected edits changed persisted data");
           '
+          # Render edit controls and verify company-scoped nonce and owner-only visibility.
+          wp eval '
+            global $wpdb;
+            $p = $wpdb->prefix . "c360_";
+            $a = (int) get_user_by("login", "smokeadmin")->ID;
+            $b = (int) get_user_by("login", "fixture_other")->ID;
+            $id = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}companies WHERE tax_id = %s", "0000000000006"));
+            if (!$id || !$a || !$b) { throw new RuntimeException("Missing edit fixtures"); }
+            require_once ABSPATH . "wp-admin/includes/admin.php";
+            $_SERVER["REQUEST_METHOD"] = "GET";
+            wp_set_current_user($a);
+            do_action("admin_menu");
+            $render = function () {
+                ob_start();
+                do_action("toplevel_page_contabilidad360");
+                return ob_get_clean();
+            };
+            $html = $render();
+            $marker = "name=\"c360_edit_company\" value=\"" . $id . "\"";
+            $nonce = wp_create_nonce("c360_edit_company_" . $id);
+            if (strpos($html, $marker) === false || strpos($html, "name=\"c360_edit_nonce\" value=\"" . $nonce . "\"") === false) {
+                throw new RuntimeException("Owner edit controls or nonce missing");
+            }
+            if (!wp_verify_nonce($nonce, "c360_edit_company_" . $id) || wp_verify_nonce($nonce, "c360_edit_company_" . ($id + 1))) {
+                throw new RuntimeException("Edit nonce scope incorrect");
+            }
+            wp_set_current_user($b);
+            foreach (array("viewer", "accountant") as $role) {
+                if (!$wpdb->replace($p . "memberships", array("company_id" => $id, "user_id" => $b, "role" => $role))) {
+                    throw new RuntimeException("Role fixture failed");
+                }
+                $html = $render();
+                if (strpos($html, "Edited fixture") === false || strpos($html, $marker) !== false) {
+                    throw new RuntimeException("Edit controls exposed to " . $role);
+                }
+            }
+            if (wp_verify_nonce($nonce, "c360_edit_company_" . $id)) {
+                throw new RuntimeException("Owner nonce accepted for another user");
+            }
+            $wpdb->delete($p . "memberships", array("company_id" => $id, "user_id" => $b));
+            $html = $render();
+            if (strpos($html, "Edited fixture") !== false || strpos($html, $marker) !== false) {
+                throw new RuntimeException("Foreign company exposed");
+            }
+          '
