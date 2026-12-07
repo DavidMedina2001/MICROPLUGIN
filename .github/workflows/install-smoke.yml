@@ -157,3 +157,35 @@ jobs:
                 }
             }
           '
+          # Active company preference: authorization, isolation and revocation.
+          wp eval '
+            global $wpdb;
+            $p = $wpdb->prefix . "c360_";
+            $a = (int) get_user_by("login", "smokeadmin")->ID;
+            $b = (int) get_user_by("login", "fixture_other")->ID;
+            $alpha = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}companies WHERE tax_id = %s", "0000000000003"));
+            $beta = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}companies WHERE tax_id = %s", "0000000000004"));
+            $check = function ($ok, $label) {
+                if (!$ok) { throw new RuntimeException($label); }
+            };
+            $check($a > 0 && $b > 0 && $alpha > 0 && $beta > 0 && $alpha !== $beta, "Missing fixtures");
+            wp_set_current_user($a);
+            $check(c360_set_active_company($alpha), "Select own company");
+            $check(c360_set_active_company($alpha), "Idempotent selection");
+            $check(!c360_set_active_company($beta), "Cross-company selection");
+            $check(!c360_set_active_company((string) $alpha), "Invalid ID type");
+            $check(c360_active_company_id() === $alpha, "Rejected selection changed preference");
+            wp_set_current_user($b);
+            $check(c360_active_company_id() === 0, "Preference leaked between users");
+            $check(c360_set_active_company($beta), "Second user selection");
+            $check(!c360_set_active_company($alpha), "Second user cross-company selection");
+            wp_set_current_user($a);
+            $check(c360_active_company_id() === $alpha, "First user preference overwritten");
+            $check($wpdb->delete($p . "memberships", array("company_id" => $alpha, "user_id" => $a)) === 1, "Revoke fixture membership");
+            $check(c360_active_company_id() === 0, "Revoked company remains active");
+            $check(!c360_set_active_company($alpha), "Revoked company selectable");
+            wp_set_current_user($b);
+            $check(c360_active_company_id() === $beta, "Revocation affected another user");
+            wp_set_current_user(0);
+            $check(c360_active_company_id() === 0 && !c360_set_active_company($beta), "Anonymous selection");
+          '
