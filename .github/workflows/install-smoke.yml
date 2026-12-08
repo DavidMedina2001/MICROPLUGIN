@@ -352,3 +352,45 @@ jobs:
             $role = $wpdb->get_var($wpdb->prepare("SELECT role FROM {$p}memberships WHERE company_id = %d AND user_id = %d", $id, $target));
             $check($role === "viewer", "Rejected POST changed membership");
           '
+          # Member directory: exact company scope and owner-only access.
+          wp eval '
+            global $wpdb;
+            $p = $wpdb->prefix . "c360_";
+            $a = (int) get_user_by("login", "smokeadmin")->ID;
+            $b = (int) get_user_by("login", "fixture_other")->ID;
+            $v = (int) get_user_by("login", "fixture_viewer")->ID;
+            $t = (int) get_user_by("login", "fixture_form_target")->ID;
+            $id = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}companies WHERE tax_id = %s", "0000000000007"));
+            $foreign = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}companies WHERE tax_id = %s", "0000000000008"));
+            $check = function ($ok, $label) {
+                if (!$ok) { throw new RuntimeException($label); }
+            };
+            $check($a && $b && $v && $t && $id && $foreign && $id !== $foreign, "Missing directory fixtures");
+            wp_set_current_user($a);
+            $rows = c360_list_company_members($id);
+            $check(is_array($rows), "Owner directory denied");
+            $actual = array();
+            foreach ($rows as $row) {
+                $check(array_keys($row) === array("user_id", "role"), "Unexpected directory fields");
+                $actual[(int) $row["user_id"]] = $row["role"];
+            }
+            $expected = array($a => "owner", $b => "viewer", $v => "viewer", $t => "viewer");
+            ksort($expected);
+            $check($actual === $expected, "Directory scope, order or roles incorrect");
+            $check(is_wp_error(c360_list_company_members($foreign)), "Foreign directory exposed");
+            foreach (array(0, -1, (string) $id, array()) as $invalid) {
+                $check(is_wp_error(c360_list_company_members($invalid)), "Invalid directory ID accepted");
+            }
+            wp_set_current_user($b);
+            $check(is_wp_error(c360_list_company_members($id)), "Viewer directory exposed");
+            $check($wpdb->update($p . "memberships", array("role" => "accountant"), array("company_id" => $id, "user_id" => $b)) === 1, "Accountant fixture");
+            $check(is_wp_error(c360_list_company_members($id)), "Accountant directory exposed");
+            $rows = c360_list_company_members($foreign);
+            $check(is_array($rows) && count($rows) === 1 && (int) $rows[0]["user_id"] === $b && $rows[0]["role"] === "owner", "Foreign owner directory incorrect");
+            wp_set_current_user($a);
+            $check($wpdb->update($p . "memberships", array("role" => "viewer"), array("company_id" => $id, "user_id" => $a)) === 1, "Revocation fixture");
+            $check(is_wp_error(c360_list_company_members($id)), "Revoked owner directory exposed");
+            $check($wpdb->update($p . "memberships", array("role" => "owner"), array("company_id" => $id, "user_id" => $a)) === 1, "Restore owner fixture");
+            wp_set_current_user(0);
+            $check(is_wp_error(c360_list_company_members($id)), "Anonymous directory exposed");
+          '
