@@ -302,3 +302,53 @@ jobs:
             $role = $wpdb->get_var($wpdb->prepare("SELECT role FROM {$p}memberships WHERE company_id = %d AND user_id = %d", $id, $a));
             $check($role === "owner", "Owner membership changed");
           '
+          # Member form: owner visibility, scoped nonce and authorized POST.
+          wp eval '
+            global $wpdb;
+            $p = $wpdb->prefix . "c360_";
+            $a = (int) get_user_by("login", "smokeadmin")->ID;
+            $b = (int) get_user_by("login", "fixture_other")->ID;
+            $id = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}companies WHERE tax_id = %s", "0000000000007"));
+            $foreign = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}companies WHERE tax_id = %s", "0000000000008"));
+            $check = function ($ok, $label) {
+                if (!$ok) { throw new RuntimeException($label); }
+            };
+            $check($a && $b && $id && $foreign && $id !== $foreign, "Missing member form fixtures");
+            require_once ABSPATH . "wp-admin/includes/admin.php";
+            $_SERVER["REQUEST_METHOD"] = "GET";
+            wp_set_current_user($a);
+            do_action("admin_menu");
+            $render = function () {
+                ob_start();
+                do_action("toplevel_page_contabilidad360");
+                return ob_get_clean();
+            };
+            $marker = "name=\"c360_add_member\" value=\"" . $id . "\"";
+            $nonce = wp_create_nonce("c360_add_member_" . $id);
+            $html = $render();
+            $check(strpos($html, $marker) !== false, "Owner member form missing");
+            $check(strpos($html, "name=\"c360_member_nonce\" value=\"" . $nonce . "\"") !== false, "Member nonce missing");
+            $check(!wp_verify_nonce($nonce, "c360_add_member_" . $foreign), "Cross-company nonce accepted");
+            $check(!wp_verify_nonce($nonce, "c360_edit_company_" . $id), "Cross-action nonce accepted");
+            wp_set_current_user($b);
+            $check(strpos($render(), $marker) === false, "Accountant member form exposed");
+            $check(!wp_verify_nonce($nonce, "c360_add_member_" . $id), "Cross-user nonce accepted");
+            $check($wpdb->update($p . "memberships", array("role" => "viewer"), array("company_id" => $id, "user_id" => $b)) === 1, "Viewer role fixture");
+            $check(strpos($render(), $marker) === false, "Viewer member form exposed");
+            wp_set_current_user($a);
+            $target = wp_insert_user(array("user_login" => "fixture_form_target", "user_pass" => "test-only", "role" => "subscriber"));
+            $check(is_int($target) && $target > 0, "POST user fixture");
+            $_SERVER["REQUEST_METHOD"] = "POST";
+            $_POST = array("c360_add_member" => (string) $id, "c360_member_nonce" => $nonce, "c360_member_user" => (string) $target, "c360_member_role" => "viewer");
+            $_REQUEST = $_POST;
+            $html = $render();
+            $check(strpos($html, "Usuario asignado correctamente.") !== false, "Authorized POST failed");
+            $role = $wpdb->get_var($wpdb->prepare("SELECT role FROM {$p}memberships WHERE company_id = %d AND user_id = %d", $id, $target));
+            $check($role === "viewer", "POST membership not persisted");
+            $_POST["c360_member_role"] = "owner";
+            $_REQUEST = $_POST;
+            $html = $render();
+            $check(strpos($html, "notice-error") !== false, "Escalation POST not rejected");
+            $role = $wpdb->get_var($wpdb->prepare("SELECT role FROM {$p}memberships WHERE company_id = %d AND user_id = %d", $id, $target));
+            $check($role === "viewer", "Rejected POST changed membership");
+          '
