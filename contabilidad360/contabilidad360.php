@@ -146,6 +146,23 @@ add_action('admin_menu', function () {
                 }
                 echo '</td><td>';
                 if (c360_company_can((int) $company->id, 'manage_members')) {
+                    // Read-only directory: the API independently rechecks ownership and company scope.
+                    $members = c360_list_company_members((int) $company->id);
+                    if (is_wp_error($members)) {
+                        echo '<p>No se pudo consultar los miembros.</p>';
+                    } else {
+                        echo '<details><summary>Ver miembros</summary>';
+                        if (!$members) {
+                            echo '<p>No hay miembros disponibles.</p>';
+                        } else {
+                            echo '<ul class="c360-member-directory" data-company-id="' . esc_attr($company->id) . '">';
+                            foreach ($members as $member) {
+                                echo '<li>ID ' . esc_html((string) $member['user_id']) . ' — ' . esc_html($roles[$member['role']] ?? 'Rol desconocido') . '</li>';
+                            }
+                            echo '</ul>';
+                        }
+                        echo '</details>';
+                    }
                     echo '<details><summary>Asignar usuario</summary><form method="post" action="' . esc_url(admin_url('admin.php?page=contabilidad360')) . '">';
                     echo '<input type="hidden" name="c360_member_nonce" value="' . esc_attr(wp_create_nonce('c360_add_member_' . (int) $company->id)) . '">';
                     echo '<label>ID de usuario WordPress <input type="number" min="1" step="1" name="c360_member_user" required></label><br>';
