@@ -55,7 +55,22 @@ add_action('admin_menu', function () {
         // Only POST requests with a valid nonce may create companies.
         echo '<div class="wrap"><h1>Contabilidad360</h1>';
         if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'POST') {
-            if (isset($_POST['c360_edit_company'])) {
+            // Member assignment uses a company-specific nonce and the owner-only API.
+            if (isset($_POST['c360_add_member'])) {
+                $raw = $_POST['c360_add_member'];
+                $id = is_string($raw) ? filter_var(wp_unslash($raw), FILTER_VALIDATE_INT, array('options' => array('min_range' => 1))) : false;
+                if ($id === false) { wp_die('Identificador inválido.'); }
+                check_admin_referer('c360_add_member_' . $id, 'c360_member_nonce');
+                $raw_user = isset($_POST['c360_member_user']) ? $_POST['c360_member_user'] : null;
+                $user_id = is_string($raw_user) ? filter_var(wp_unslash($raw_user), FILTER_VALIDATE_INT, array('options' => array('min_range' => 1))) : false;
+                $role = isset($_POST['c360_member_role']) && is_string($_POST['c360_member_role']) ? wp_unslash($_POST['c360_member_role']) : null;
+                $result = c360_add_company_member($id, $user_id, $role);
+                if (is_wp_error($result)) {
+                    echo '<div class="notice notice-error"><p>' . esc_html($result->get_error_message()) . '</p></div>';
+                } else {
+                    echo '<div class="notice notice-success"><p>Usuario asignado correctamente.</p></div>';
+                }
+            } elseif (isset($_POST['c360_edit_company'])) {
                 $raw = $_POST['c360_edit_company'];
                 $id = is_string($raw) ? filter_var(wp_unslash($raw), FILTER_VALIDATE_INT, array('options' => array('min_range' => 1))) : false;
                 if ($id === false) { wp_die('Identificador inválido.'); }
@@ -108,7 +123,7 @@ add_action('admin_menu', function () {
         } elseif (!$companies) {
             echo '<p>No tienes empresas asignadas.</p>';
         } else {
-            echo '<table class="widefat striped"><thead><tr><th>Empresa</th><th>RUC</th><th>Rol</th><th>Empresa activa</th><th>Edición</th></tr></thead><tbody>';
+            echo '<table class="widefat striped"><thead><tr><th>Empresa</th><th>RUC</th><th>Rol</th><th>Empresa activa</th><th>Edición</th><th>Miembros</th></tr></thead><tbody>';
             $roles = array('owner' => 'Propietario', 'accountant' => 'Contador', 'viewer' => 'Consultor');
             foreach ($companies as $company) {
                 if (!c360_company_can((int) $company->id, 'read')) { continue; }
@@ -128,6 +143,14 @@ add_action('admin_menu', function () {
                     echo '<label>Nombre <input type="text" name="c360_edit_name" maxlength="190" required value="' . esc_attr($company->name) . '"></label><br>';
                     echo '<label>RUC <input type="text" name="c360_edit_tax_id" inputmode="numeric" pattern="[0-9]{13}" maxlength="13" required value="' . esc_attr($company->tax_id) . '"></label><br>';
                     echo '<button class="button" name="c360_edit_company" value="' . esc_attr($company->id) . '">Guardar cambios</button></form></details>';
+                }
+                echo '</td><td>';
+                if (c360_company_can((int) $company->id, 'manage_members')) {
+                    echo '<details><summary>Asignar usuario</summary><form method="post" action="' . esc_url(admin_url('admin.php?page=contabilidad360')) . '">';
+                    echo '<input type="hidden" name="c360_member_nonce" value="' . esc_attr(wp_create_nonce('c360_add_member_' . (int) $company->id)) . '">';
+                    echo '<label>ID de usuario WordPress <input type="number" min="1" step="1" name="c360_member_user" required></label><br>';
+                    echo '<label>Rol <select name="c360_member_role"><option value="accountant">Contador</option><option value="viewer">Consultor</option></select></label><br>';
+                    echo '<button class="button" name="c360_add_member" value="' . esc_attr($company->id) . '">Asignar</button></form></details>';
                 }
                 echo '</td></tr>';
             }
