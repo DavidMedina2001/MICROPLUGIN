@@ -57,3 +57,29 @@ function c360_add_company_member($company_id, $user_id, $role) {
         $wpdb->suppress_errors($previous);
     }
 }
+
+// Owner-only member directory. Return IDs and roles, never a global user list.
+// Recheck ownership in the read query to keep results company-scoped.
+function c360_list_company_members($company_id) {
+    global $wpdb;
+    if (!c360_company_can($company_id, 'manage_members')) {
+        return new WP_Error('c360_forbidden', 'Acceso denegado.');
+    }
+    $p = $wpdb->prefix . 'c360_';
+    $members = $wpdb->get_results($wpdb->prepare(
+        "SELECT m.user_id, m.role FROM {$p}memberships m
+         INNER JOIN {$p}companies c ON c.id = m.company_id
+         INNER JOIN {$p}memberships a ON a.company_id = c.id
+         WHERE c.id = %d AND a.user_id = %d AND BINARY a.role = 'owner'
+         AND BINARY m.role IN ('owner', 'accountant', 'viewer')
+         ORDER BY m.user_id",
+        $company_id, get_current_user_id()
+    ), ARRAY_A);
+    if ($wpdb->last_error || !is_array($members)) {
+        return new WP_Error('c360_member_list', 'No se pudo consultar los miembros.');
+    }
+    if (!c360_company_can($company_id, 'manage_members')) {
+        return new WP_Error('c360_forbidden', 'Acceso denegado.');
+    }
+    return $members;
+}
