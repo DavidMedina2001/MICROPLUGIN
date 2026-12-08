@@ -394,3 +394,49 @@ jobs:
             wp_set_current_user(0);
             $check(is_wp_error(c360_list_company_members($id)), "Anonymous directory exposed");
           '
+
+          # Render directory HTML: exact members and owner-only visibility.
+          wp eval '
+            global $wpdb;
+            $p = $wpdb->prefix . "c360_";
+            $a = (int) get_user_by("login", "smokeadmin")->ID;
+            $b = (int) get_user_by("login", "fixture_other")->ID;
+            $v = (int) get_user_by("login", "fixture_viewer")->ID;
+            $t = (int) get_user_by("login", "fixture_form_target")->ID;
+            $id = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}companies WHERE tax_id = %s", "0000000000007"));
+            $foreign = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}companies WHERE tax_id = %s", "0000000000008"));
+            $check = function ($ok, $label) {
+                if (!$ok) { throw new RuntimeException($label); }
+            };
+            $check($a && $b && $v && $t && $id && $foreign && $id !== $foreign, "Missing HTML directory fixtures");
+            require_once ABSPATH . "wp-admin/includes/admin.php";
+            $_SERVER["REQUEST_METHOD"] = "GET";
+            wp_set_current_user($a);
+            do_action("admin_menu");
+            $render = function () {
+                ob_start();
+                do_action("toplevel_page_contabilidad360");
+                return ob_get_clean();
+            };
+            $marker = function ($company) {
+                return "<ul class=\"c360-member-directory\" data-company-id=\"" . $company . "\">";
+            };
+            $expected = array($a => "Propietario", $b => "Contador", $v => "Consultor", $t => "Consultor");
+            ksort($expected);
+            $list = $marker($id);
+            foreach ($expected as $user => $role) {
+                $list .= "<li>ID " . $user . " — " . $role . "</li>";
+            }
+            $list .= "</ul>";
+            $html = $render();
+            $check(strpos($html, $list) !== false, "Owner HTML directory differs from expected members");
+            $check(strpos($html, $marker($foreign)) === false, "Foreign HTML directory exposed");
+            wp_set_current_user($b);
+            $html = $render();
+            $check(strpos($html, $marker($id)) === false, "Accountant HTML directory exposed");
+            $check(strpos($html, $marker($foreign) . "<li>ID " . $b . " — Propietario</li></ul>") !== false, "Second owner HTML directory incorrect");
+            $check($wpdb->update($p . "memberships", array("role" => "viewer"), array("company_id" => $id, "user_id" => $b)) === 1, "Viewer HTML fixture");
+            $check(strpos($render(), $marker($id)) === false, "Viewer HTML directory exposed");
+            $check($wpdb->update($p . "memberships", array("role" => "accountant"), array("company_id" => $id, "user_id" => $b)) === 1, "Restore accountant fixture");
+            echo "Member directory HTML checks passed\n";
+          '
